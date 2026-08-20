@@ -1,4 +1,4 @@
-# Encrypty — Parallel File Encryption Engine
+# Parallel File Encryption Engine
 
 A C++17 command-line tool that walks a directory tree and encrypts or decrypts
 every file in it. The point of the project is the concurrency layer: the same
