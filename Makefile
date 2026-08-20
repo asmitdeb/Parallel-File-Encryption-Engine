@@ -32,4 +32,13 @@ $(CRYPTION_TARGET): $(CRYPTION_OBJ)
 clean:
 	rm -f $(MAIN_OBJ) $(CRYPTION_OBJ) $(MAIN_TARGET) $(CRYPTION_TARGET)
 
-.PHONY: clean all
+BENCH_FILES ?= 200
+BENCH_SIZE_KB ?= 64
+
+# Regenerates the corpus, then times a full encrypt and decrypt pass over it.
+bench: all
+	python3 makeDirs.py --dir test --files $(BENCH_FILES) --size-kb $(BENCH_SIZE_KB) --clean
+	./$(MAIN_TARGET) test encrypt
+	./$(MAIN_TARGET) test decrypt
+
+.PHONY: clean all bench
