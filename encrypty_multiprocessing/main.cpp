@@ -1,9 +1,14 @@
-#include <iostream>
+#include <algorithm>
+#include <cctype>
+#include <chrono>
 #include <filesystem>
+#include <iomanip>
+#include <iostream>
+#include <string>
+
+#include "./src/app/fileHandling/IO.hpp"
 #include "./src/app/processes/ProcessManagement.hpp"
 #include "./src/app/processes/Task.hpp"
-#include <ctime>
-#include <iomanip>
 
 namespace fs = std::filesystem;
 
@@ -11,41 +16,82 @@ int main(int argc, char* argv[]) {
     std::string directory;
     std::string action;
 
-    std::cout << "Enter the directory path: ";
-    std::getline(std::cin, directory);
+    // Positional args keep the benchmark scriptable; fall back to prompting.
+    if (argc >= 3) {
+        directory = argv[1];
+        action = argv[2];
+    } else {
+        std::cout << "Enter the directory path: ";
+        std::getline(std::cin, directory);
+        std::cout << "Enter the action (encrypt/decrypt): ";
+        std::getline(std::cin, action);
+    }
 
-    std::cout << "Enter the action (encrypt/decrypt): ";
-    std::getline(std::cin, action);
+    std::transform(action.begin(), action.end(), action.begin(),
+                   [](unsigned char c) { return std::tolower(c); });
+    if (action != "encrypt" && action != "decrypt") {
+        std::cerr << "Usage: " << argv[0] << " <directory> <encrypt|decrypt>\n";
+        return 1;
+    }
+
+    if (!fs::exists(directory) || !fs::is_directory(directory)) {
+        std::cerr << "Invalid directory path: " << directory << "\n";
+        return 1;
+    }
+
+    const Action taskAction =
+        (action == "encrypt") ? Action::ENCRYPT : Action::DECRYPT;
 
     try {
-        if (fs::exists(directory) && fs::is_directory(directory)) {
-            ProcessManagement processManagement;
+        ProcessManagement processManagement;
+        std::size_t submitted = 0;
+        std::size_t skipped = 0;
 
-            for (const auto& entry : fs::recursive_directory_iterator(directory)) {
-                if (entry.is_regular_file()) {
-                    std::string filePath = entry.path().string();
-                    IO io(filePath);
-                    std::fstream f_stream = std::move(io.getFileStream());
+        const auto start = std::chrono::steady_clock::now();
 
-                    if (f_stream.is_open()) {
-                        Action taskAction = (action == "encrypt") ? Action::ENCRYPT : Action::DECRYPT;
-                        auto task = std::make_unique<Task>(std::move(f_stream), taskAction, filePath);
-                        
-                            std::time_t t = std::time(nullptr);
-                            std::tm* now = std::localtime(&t);
-                            std::cout << "Starting the encryption/decryption at: " << std::put_time(now, "%Y-%m-%d %H:%M:%S") << std::endl;
-                            processManagement.submitToQueue(std::move(task));
-
-                    } else {
-                        std::cout << "Unable to open file: " << filePath << std::endl;
-                    }
-                }
+        for (const auto& entry : fs::recursive_directory_iterator(directory)) {
+            if (!entry.is_regular_file()) {
+                continue;
             }
-        } else {
-            std::cout << "Invalid directory path!" << std::endl;
+
+            const std::string filePath = entry.path().string();
+            IO io(filePath);
+            std::fstream f_stream = io.getFileStream();
+            if (!f_stream.is_open()) {
+                ++skipped;
+                continue;
+            }
+
+            auto task = std::make_unique<Task>(std::move(f_stream), taskAction,
+                                               filePath);
+            if (processManagement.submitToQueue(std::move(task))) {
+                ++submitted;
+            } else {
+                ++skipped;
+            }
         }
+
+        processManagement.waitForAll();
+
+        const double elapsed =
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - start)
+                .count();
+
+        std::cout << "backend=multithread"
+                  << " workers=" << processManagement.workerCount()
+                  << " files=" << submitted
+                  << " skipped=" << skipped
+                  << " failed=" << processManagement.failedTasks()
+                  << " elapsed=" << std::fixed << std::setprecision(3) << elapsed
+                  << "s throughput="
+                  << (elapsed > 0 ? static_cast<double>(submitted) / elapsed : 0)
+                  << "files/s" << std::endl;
     } catch (const fs::filesystem_error& ex) {
-        std::cout << "Filesystem error: " << ex.what() << std::endl;
+        std::cerr << "Filesystem error: " << ex.what() << "\n";
+        return 1;
+    } catch (const std::exception& ex) {
+        std::cerr << "Error: " << ex.what() << "\n";
+        return 1;
     }
 
     return 0;

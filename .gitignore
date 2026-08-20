@@ -1,2 +1,10 @@
 .DS_Store
 .env
+
+# build output
+*.o
+cryption
+encrypt_decrypt
+
+# generated benchmark corpus
+test/
